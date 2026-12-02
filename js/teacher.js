@@ -845,6 +845,48 @@ function renderMarksGrid(mode) {
     inp.addEventListener('change', () => autoSaveMark(inp));
     inp.addEventListener('blur', () => autoSaveMark(inp));
   });
+  setupMarkHelpers(grid);
+}
+
+function setupMarkHelpers(grid) {
+  if (!document.getElementById('mkHighlightStyle')) {
+    const st = document.createElement('style');
+    st.id = 'mkHighlightStyle';
+    st.textContent = `
+      tr.mk-active td { background:#fde68a !important; font-weight:700; }
+      div.mk-active { background:#fde68a !important; outline:2px solid #f59e0b; }
+      .dark tr.mk-active td, .dark div.mk-active { background:#78350f !important; }`;
+    document.head.appendChild(st);
+  }
+
+  let box = document.getElementById('markSummary');
+  if (!box) {
+    grid.insertAdjacentHTML('beforebegin',
+      '<div id="markSummary" class="flex gap-2 flex-wrap text-sm font-bold mt-3"></div>');
+    box = document.getElementById('markSummary');
+  }
+
+  const update = () => {
+    const inputs = grid.querySelectorAll('.mark-input');
+    let filled = 0;
+    inputs.forEach(i => { if (String(i.value).trim() !== '') filled++; });
+    const total = inputs.length;
+    box.innerHTML =
+      `<span class="bg-gray-100 dark:bg-gray-700 dark:text-white px-3 py-1 rounded-full">মোট: <span class="num-display">${total}</span></span>` +
+      `<span class="bg-emerald-100 text-emerald-800 px-3 py-1 rounded-full">✅ দেওয়া হয়েছে: <span class="num-display">${filled}</span></span>` +
+      `<span class="bg-red-100 text-red-800 px-3 py-1 rounded-full">⏳ বাকি: <span class="num-display">${total - filled}</span></span>`;
+  };
+
+  grid.querySelectorAll('.mark-input').forEach(inp => {
+    const row = inp.closest('tr') || inp.parentElement;
+    inp.addEventListener('focus', () => {
+      grid.querySelectorAll('.mk-active').forEach(e => e.classList.remove('mk-active'));
+      row.classList.add('mk-active');
+    });
+    inp.addEventListener('blur', () => row.classList.remove('mk-active'));
+    inp.addEventListener('input', update);
+  });
+  update();
 }
 
 let markSaveTimers = {};
