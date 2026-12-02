@@ -1,4 +1,4 @@
-/* js/teacher.js — শিক্ষক প্যানেল: লগইন, PIN, লাইভ, Marks, Tracking */
+// js/teacher.js — শিক্ষক প্যানেল: লগইন, PIN, লাইভ, Marks, Tracking
 // ============================================================
 // TEACHER PANEL
 // ============================================================
@@ -17,11 +17,11 @@ async function teacherLogin() {
     currentTeacher = { id: data.teacher_id, name: data.teacher_name, token: data.token || null };
     document.getElementById('teacherNameDisplay').textContent = data.teacher_name;
     showSection('teacherDashboard');
-    
+
     document.getElementById('teacherBottomNav').classList.remove('hidden');
     showTeacherTab('takeAttendance');
     setActiveBottomNav('takeAttendance');
-    
+
     toastSuccess(`Welcome, ${data.teacher_name}`);
     setTimeout(() => loadActivePinBanner(), 500);
     getCourseInfoMap();
@@ -238,7 +238,6 @@ async function searchStudentForManual(query) {
     }
     return;
   }
-  // Exact roll / reg first; only if nothing matches exactly, fall back to ranked partial matches.
   const lookup = async (includeName) => db.rpc('t_teacher_manual_student_lookup', {
     p_token: currentTeacher?.token,
     p_year: year,
@@ -487,9 +486,6 @@ function compareLiveStudentValues(a, b, field) {
 }
 
 function subscribeLive(sessionId) {
-  // Realtime publication is not enabled for attendance_records in Production.
-  // Use the same 5-second refresh cadence, but fetch only through the
-  // token-validated RPC so a browser cannot read arbitrary session records.
   if (liveChannel) { db.removeChannel(liveChannel); liveChannel = null; }
   if (liveReportInterval) { clearInterval(liveReportInterval); liveReportInterval = null; }
 
@@ -618,13 +614,10 @@ async function loadTeacherAttendanceReport() {
   if (cv) [fc, fy] = cv.split('|');
   const fsy = document.getElementById('tarSY').value;
   let q = mySess({ from: fromDate, to: toDate, session_year: fsy, year: fy, course: fc });
-  
+
   const { data: ownSessions, error: sErr } = await q;
   if (sErr) { area.innerHTML = `<p class="text-red-500 text-center py-4">❌ ${escapeHtml(sErr.message)}</p>`; return; }
 
-  // Include shared sessions containing Bulk rows submitted by this teacher.
-  // Before the new migration is applied, the RPC may not exist; keep the
-  // existing report working and continue with teacher-owned sessions only.
   let sessions = ownSessions || [];
   if (currentTeacher?.token) {
     const { data: bulkSessions, error: bulkSessionError } = await db.rpc('t_my_bulk_sessions', {
@@ -665,8 +658,6 @@ async function loadTeacherAttendanceReport() {
   reportRecords.forEach(r => {
     const group = byS[r.session_id];
     if (!group) return;
-    // The RPC already enforces owner/shared-bulk authorization; retain this
-    // client-side filter as defense in depth for shared sessions.
     if (group.session.teacher_id !== currentTeacher.id &&
         !(r.marked_by === currentTeacher.id && r.attendance_source === 'bulk')) return;
     group.records.push(r);
@@ -861,15 +852,20 @@ function setupMarkHelpers(grid) {
 
   let box = document.getElementById('markSummary');
   if (!box) {
-    grid.insertAdjacentHTML('beforebegin',
-      '<div id="markSummary" class="flex gap-2 flex-wrap text-sm font-bold mt-3"></div>');
+    grid.insertAdjacentHTML(
+      'beforebegin',
+      '<div id="markSummary" class="flex gap-2 flex-wrap text-sm font-bold mt-3"></div>'
+    );
     box = document.getElementById('markSummary');
   }
 
   const update = () => {
     const inputs = grid.querySelectorAll('.mark-input');
     let filled = 0;
-    inputs.forEach(i => { if (String(i.value).trim() !== '') filled++; });
+    inputs.forEach(input => {
+      if (String(input.value).trim() !== '') filled++;
+    });
+
     const total = inputs.length;
     box.innerHTML =
       `<span class="bg-gray-100 dark:bg-gray-700 dark:text-white px-3 py-1 rounded-full">মোট: <span class="num-display">${total}</span></span>` +
@@ -879,17 +875,26 @@ function setupMarkHelpers(grid) {
 
   grid.querySelectorAll('.mark-input').forEach(inp => {
     const row = inp.closest('tr') || inp.parentElement;
+
     inp.addEventListener('focus', () => {
-      grid.querySelectorAll('.mk-active').forEach(e => e.classList.remove('mk-active'));
+      grid.querySelectorAll('.mk-active').forEach(el => {
+        el.classList.remove('mk-active');
+      });
       row.classList.add('mk-active');
     });
-    inp.addEventListener('blur', () => row.classList.remove('mk-active'));
+
+    inp.addEventListener('blur', () => {
+      row.classList.remove('mk-active');
+    });
+
     inp.addEventListener('input', update);
   });
+
   update();
 }
 
 let markSaveTimers = {};
+
 function autoSaveMark(inp) {
   const sid = inp.dataset.studentId;
   if (markSaveTimers[sid]) clearTimeout(markSaveTimers[sid]);
