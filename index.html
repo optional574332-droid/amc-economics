@@ -45,18 +45,24 @@
 
 <nav class="bg-white/10 dark:bg-black/30 backdrop-blur-md shadow-lg sticky top-0 z-40">
   <div class="max-w-6xl mx-auto px-4 py-3 flex justify-between items-center">
-    <div class="flex items-center gap-3"><div class="brand-chip">🎓</div><div class="leading-tight"><h1 class="text-white font-extrabold text-lg tracking-tight">AMC Economics</h1><p class="text-white/70 text-[11px] font-semibold tracking-wide">Attendance System</p></div></div>
+    <div class="flex items-center gap-3">
+      <div class="brand-chip">🎓</div>
+      <div class="leading-tight">
+        <h1 class="text-white font-extrabold text-lg tracking-tight">AMC Economics</h1>
+        <p class="text-white/70 text-[11px] font-semibold tracking-wide">Attendance System</p>
+      </div>
+    </div>
+
     <div class="flex gap-2 text-sm items-center flex-wrap justify-end">
-      
       <button id="installBtn" onclick="installPWA()" class="hidden bg-emerald-500 text-white px-3 py-2 rounded-lg btn-pop text-sm animate-pulse font-bold">
         📲 Install
       </button>
 
       <button onclick="showSection('notice')" class="bg-pink-500 text-white px-3 py-2 rounded-lg btn-pop hidden md:block font-semibold">📢 Notices</button>
       <button onclick="showSection('teacherDirectory')" class="bg-cyan-500 text-white px-3 py-2 rounded-lg btn-pop hidden md:block font-semibold">👨‍🏫 Faculty</button>
-      
+
       <button onclick="toggleTheme()" id="themeToggleBtn" type="button" aria-label="Switch to dark mode" title="Switch theme" class="bg-white/20 text-white px-3 py-2 rounded-lg btn-pop text-lg">🌙</button>
-      
+
       <div class="hidden md:flex gap-2">
         <button onclick="showSection('adminLogin')" class="bg-white/20 text-white px-3 py-2 rounded-lg btn-pop font-semibold">Admin</button>
         <button onclick="showSection('teacherLogin')" class="bg-white/20 text-white px-3 py-2 rounded-lg btn-pop font-semibold">Teacher</button>
@@ -66,6 +72,7 @@
       <button id="mobileMenuToggle" onclick="toggleMobileMenu(event)" aria-controls="mobileMenu" aria-expanded="false" aria-label="Open navigation menu" class="md:hidden bg-white/20 text-white px-3 py-2 rounded-lg btn-pop text-lg">☰</button>
     </div>
   </div>
+
   <div id="mobileMenu" class="hidden md:hidden bg-[#102a43] text-white px-4 py-3 flex flex-col gap-2 border-t border-white/20">
     <button onclick="showSection('notice'); closeMobileMenu()" class="text-left py-2 border-b border-indigo-700 font-semibold">📢 Notice Board</button>
     <button onclick="showSection('teacherDirectory'); closeMobileMenu()" class="text-left py-2 border-b border-indigo-700 font-semibold">👨‍🏫 Faculty Directory</button>
@@ -95,7 +102,15 @@
     <p id="pinErrorMsg" class="hidden text-red-600 text-sm font-semibold mb-3"></p>
     <button id="pinVerifyBtn" type="button" class="w-full max-w-xs mx-auto bg-[#176b87] text-white py-3 rounded-xl font-bold btn-pop">Verify PIN</button>
     <p class="text-xs text-gray-400 dark:text-gray-500 mt-1">💡 Multiple students can mark attendance from the same device</p>
-    <details class="mt-5 text-left"><summary class="cursor-pointer font-semibold text-sm text-gray-600 dark:text-gray-300 py-2">How to mark attendance</summary><div class="step-row"><div class="step"><b>1</b>Get the 4-digit PIN from your teacher</div><div class="step"><b>2</b>Enter the PIN and tap Verify</div><div class="step"><b>3</b>Find your name and confirm attendance</div></div></details>
+
+    <details class="mt-5 text-left">
+      <summary class="cursor-pointer font-semibold text-sm text-gray-600 dark:text-gray-300 py-2">How to mark attendance</summary>
+      <div class="step-row">
+        <div class="step"><b>1</b>Get the 4-digit PIN from your teacher</div>
+        <div class="step"><b>2</b>Enter the PIN and tap Verify</div>
+        <div class="step"><b>3</b>Find your name and confirm attendance</div>
+      </div>
+    </details>
   </div>
 </section>
 
@@ -171,7 +186,7 @@
       <h2 class="text-2xl font-extrabold text-gray-800 dark:text-white">⚙️ Admin Panel</h2>
       <button onclick="logout()" class="bg-red-100 dark:bg-red-900/40 text-red-600 dark:text-red-300 px-3 py-1.5 rounded-lg text-sm font-semibold">Logout</button>
     </div>
-    
+
     <div id="adminDashboardStats" class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6"></div>
 
     <div id="adminTabs" class="tab-strip scroll">
@@ -201,9 +216,10 @@
         <button onclick="logout()" class="bg-red-100 dark:bg-red-900/40 text-red-600 dark:text-red-300 px-3 py-1.5 rounded-lg text-sm font-semibold">Logout</button>
       </div>
     </div>
+
     <div id="scheduledClassBannerContainer"></div>
     <div id="activePinBannerContainer"></div>
-    
+
     <div class="tab-strip teacher-tabs-desktop" id="teacherTabsDesktop">
       <button onclick="showTeacherTab('takeAttendance'); setActiveBottomNav('takeAttendance')" class="tab-pill">Take Attendance</button>
       <button onclick="showTeacherTab('liveReport'); setActiveBottomNav('liveReport')" class="tab-pill">Live Report</button>
@@ -214,11 +230,11 @@
       <button onclick="showTeacherTab('todaySummary'); setActiveBottomNav('todaySummary')" class="tab-pill">📋 Today Summary</button>
       <button onclick="showTeacherTab('myCourses'); setActiveBottomNav('myCourses')" class="tab-pill">📚 My Courses</button>
       <button onclick="showTeacherTab('examSchedule'); setActiveBottomNav('examSchedule')" class="tab-pill">📅 Exam Schedule</button>
-<button onclick="showTeacherTab('examDuty'); setActiveBottomNav('examDuty')" class="tab-pill">📝 My Duty</button>
-<button onclick="showTeacherTab('myRoutine'); setActiveBottomNav('myRoutine')" class="tab-pill">📅 My Routine</button>
+      <button onclick="showTeacherTab('examDuty'); setActiveBottomNav('examDuty')" class="tab-pill">📝 My Duty</button>
+      <button onclick="showTeacherTab('myRoutine'); setActiveBottomNav('myRoutine')" class="tab-pill">📅 My Routine</button>
       <button onclick="showTeacherTab('tracking'); setActiveBottomNav('tracking')" class="tab-pill">🔍 Tracking</button>
     </div>
-    
+
     <div id="teacherContent" class="min-h-[50vh]"></div>
   </div>
 </section>
@@ -240,6 +256,11 @@
   </div>
 </div>
 
+<footer class="text-center py-5 px-4 text-sm text-gray-500 dark:text-gray-400">
+  <div>© <span>Copy Right Singh</span> <strong>Mohammad Nurul Amin</strong></div>
+  <a href="tel:01734508732" class="inline-block mt-1 text-[#176b87] dark:text-[#55c6c2] font-bold hover:underline num-display">01734508732</a>
+</footer>
+
 <script src="js/config.js"></script>
 <script src="js/utils.js"></script>
 <script src="js/routine.js"></script>
@@ -260,5 +281,6 @@
 <script src="js/exam.js"></script>
 <script src="js/seminar.js"></script>
 <script src="js/app.js"></script>
+
 </body>
 </html>
