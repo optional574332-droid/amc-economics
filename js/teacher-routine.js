@@ -203,7 +203,7 @@ async function tsRender(first) {
   if (!body) return;
   try {
     await getCourseInfoMap();
-    const { data, error } = await db.rpc('t_day_summary', { p_token: currentTeacher.token, p_date: tsDate || null });
+    const { data, error } = await db.rpc('t_day_summary', { p_token: currentTeacher.token, p_date: tsDate || getBangladeshNow().dateStr });
     if (error || !data || !data.ok) {
       body.innerHTML = `<p class="text-red-500 text-center py-4">❌ ${escapeHtml(data?.message || error?.message || 'Could not load')}</p>`;
       if (meta) meta.textContent = '';

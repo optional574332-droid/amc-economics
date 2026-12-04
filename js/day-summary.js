@@ -37,7 +37,7 @@
 
   async function renderDaySummary(first) {
     const root = document.getElementById('teacherContent');
-    if (!root || !window.currentTeacher) return;
+    if (!root || typeof currentTeacher === 'undefined' || !currentTeacher) return;
 
     if (!daySummaryDate) daySummaryDate = getBangladeshNow().dateStr;
     if (first) {
