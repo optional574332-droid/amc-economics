@@ -4,10 +4,10 @@
 // Updated: 2026-11-05
 // ============================================================
 
-const CACHE_NAME    = 'amc-attendance-v25';
-const STATIC_CACHE  = 'amc-static-v25';
-const DYNAMIC_CACHE = 'amc-dynamic-v25';
-const CDN_CACHE     = 'amc-cdn-v25';
+const CACHE_NAME    = 'amc-attendance-v26';
+const STATIC_CACHE  = 'amc-static-v26';
+const DYNAMIC_CACHE = 'amc-dynamic-v26';
+const CDN_CACHE     = 'amc-cdn-v26';
 
 const urlsToCache = [
   './',
@@ -29,6 +29,7 @@ const urlsToCache = [
   './js/bulk-attendance.js',
   './js/student.js',
   './js/teacher-routine.js',
+  './js/day-summary.js',
   './js/geo.js',
   './js/gps-report.js',
   './js/exam.js',
