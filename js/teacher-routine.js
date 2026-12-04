@@ -155,6 +155,7 @@ showTeacherTab = async function (tab) { flushPendingMarkSaves(); markActiveTab('
 // নতুন RPC: t_today_summary, t_session_students (পুরনো কোড অপরিবর্তিত)
 // ============================================================
 let tsOpenIds = new Set();
+let tsDate = '';   // খালি = আজ
 const _origShowTeacherTabTS = showTeacherTab;
 showTeacherTab = async function (tab) {
   if (tab === 'todaySummary') {
@@ -168,6 +169,9 @@ showTeacherTab = async function (tab) {
   return _origShowTeacherTabTS(tab);
 };
 
+function tsSetDate(v) { tsDate = v || ''; tsOpenIds = new Set(); tsRender(false); }
+function tsToday() { tsDate = ''; const i = document.getElementById('tsDateInput'); if (i) i.value = getBangladeshNow().dateStr; tsOpenIds = new Set(); tsRender(false); }
+
 function tsTime(iso) {
   if (!iso) return '-';
   return new Date(iso).toLocaleTimeString('en-GB', { timeZone: 'Asia/Dhaka', hour: '2-digit', minute: '2-digit' });
@@ -178,15 +182,20 @@ async function tsRender(first) {
   if (!el || !currentTeacher) return;
   if (first) {
     tsOpenIds = new Set();
+    tsDate = '';
     el.innerHTML = `<div class="space-y-4">
       <div class="flex items-center justify-between gap-2 flex-wrap">
-        <h3 class="text-lg font-bold dark:text-white">📋 Today Summary</h3>
+        <h3 class="text-lg font-bold dark:text-white">📋 Day Summary</h3>
         <button onclick="tsRender(false)" class="bg-indigo-600 text-white px-3 py-2 rounded-xl text-sm font-bold btn-pop">🔄 Refresh</button>
+      </div>
+      <div class="flex items-center gap-2 flex-wrap">
+        <input type="date" id="tsDateInput" value="${getBangladeshNow().dateStr}" onchange="tsSetDate(this.value)" class="border-2 rounded-xl p-2 text-sm dark:bg-gray-700 dark:text-white dark:border-gray-600">
+        <button onclick="tsToday()" class="bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-100 px-3 py-2 rounded-xl text-sm font-bold btn-pop">Today</button>
       </div>
       <p id="tsMeta" class="text-xs text-gray-500 dark:text-gray-400">⏳ Loading...</p>
       <div id="tsBody"></div></div>`;
     liveReportInterval = setInterval(() => {
-      if (document.getElementById('tsBody')) tsRender(false);
+      if (document.getElementById('tsBody')) { if (!tsDate || tsDate === getBangladeshNow().dateStr) tsRender(false); }
       else { clearInterval(liveReportInterval); liveReportInterval = null; }
     }, 60000);
   }
@@ -194,7 +203,7 @@ async function tsRender(first) {
   if (!body) return;
   try {
     await getCourseInfoMap();
-    const { data, error } = await db.rpc('t_today_summary', { p_token: currentTeacher.token });
+    const { data, error } = await db.rpc('t_day_summary', { p_token: currentTeacher.token, p_date: tsDate || null });
     if (error || !data || !data.ok) {
       body.innerHTML = `<p class="text-red-500 text-center py-4">❌ ${escapeHtml(data?.message || error?.message || 'Could not load')}</p>`;
       if (meta) meta.textContent = '';
@@ -214,11 +223,12 @@ function tsPaint(data, body, meta) {
   const sessions = data.sessions || [], scheduled = data.scheduled || [];
   const now = new Date();
   const isRunning = s => s.is_active && s.expires_at && new Date(s.expires_at) > now;
-  const held = sessions.filter(s => s.total > 0).length;
+  const held = sessions.filter(s => ((s.present || 0) + (s.late || 0)) > 0).length;
   const running = sessions.filter(isRunning).length;
   const bd = getBangladeshNow();
-  const lateSched = scheduled.filter(x => { const st = parseSlotStartMinutes(x.time_slot); return st !== null && bd.minutes >= st + 15; }).length;
-  if (meta) meta.textContent = `${data.day}, ${data.date} · updated ${tsTime(new Date().toISOString())} · auto-refresh every 1 min`;
+  const isToday = data.is_today !== false;
+  const lateSched = !isToday ? 0 : scheduled.filter(x => { const st = parseSlotStartMinutes(x.time_slot); return st !== null && bd.minutes >= st + 15; }).length;
+  if (meta) meta.textContent = isToday ? `${data.day}, ${data.date} · updated ${tsTime(new Date().toISOString())} · auto-refresh every 1 min` : `${data.day}, ${data.date} · updated ${tsTime(new Date().toISOString())}`;
 
   const chip = (txt, cls) => `<span class="px-2 py-0.5 rounded-full text-[11px] font-bold ${cls}">${txt}</span>`;
   const stat = (label, val, cls) => `<div class="${cls} p-2 rounded-lg text-center"><p class="text-[11px] font-bold">${label}</p><p class="text-xl font-bold num-display">${val}</p></div>`;
@@ -232,14 +242,14 @@ function tsPaint(data, body, meta) {
   const groups = {};
   sessions.forEach(s => { const k = s.year + '|' + s.session_year; (groups[k] = groups[k] || { year: s.year, sy: s.session_year, list: [] }).list.push(s); });
   const gKeys = Object.keys(groups);
-  if (!gKeys.length) html += '<p class="text-gray-400 text-center py-4">No class has started today yet</p>';
+  if (!gKeys.length) html += `<p class="text-gray-400 text-center py-4">${isToday ? 'No class has started today yet' : 'No class held on this date'}</p>`;
   gKeys.forEach(k => {
     const g = groups[k];
     html += `<div class="mb-4"><h4 class="font-bold dark:text-white mb-2">🎓 ${escapeHtml(yearLabel(g.year))} · Session <span class="num-display">${escapeHtml(g.sy)}</span></h4><div class="space-y-2">`;
     g.list.sort((a, b) => String(a.course_code).localeCompare(String(b.course_code)) || String(a.created_at).localeCompare(String(b.created_at)));
     g.list.forEach(s => {
       const present = (s.present || 0) + (s.late || 0);
-      const status = isRunning(s) ? chip('🟢 Running', 'bg-blue-100 text-blue-800') : (s.total > 0 ? chip('✅ Held', 'bg-emerald-100 text-emerald-800') : chip('⚪ No attendance', 'bg-gray-200 text-gray-700'));
+      const status = isRunning(s) ? chip('🟢 Running', 'bg-blue-100 text-blue-800') : ((s.present || 0) + (s.late || 0) > 0 ? chip('✅ Held', 'bg-emerald-100 text-emerald-800') : chip('⚪ No attendance', 'bg-gray-200 text-gray-700'));
       html += `<div class="bg-white dark:bg-gray-700 border-2 border-gray-200 dark:border-gray-600 rounded-xl p-3">
         <div class="flex items-start justify-between gap-2 flex-wrap">
           <div><p class="font-bold dark:text-white">📚 ${escapeHtml(courseLabel(s.course_code))}</p>
@@ -259,12 +269,13 @@ function tsPaint(data, body, meta) {
   // রুটিন অনুযায়ী আজ ক্লাস থাকার কথা, কিন্তু এখনো শুরু হয়নি
   if (scheduled.length) {
     const rows = scheduled.slice().sort((a, b) => (parseSlotStartMinutes(a.time_slot) ?? 9999) - (parseSlotStartMinutes(b.time_slot) ?? 9999));
-    html += `<div class="mt-2"><h4 class="font-bold dark:text-white mb-1">⚠️ Scheduled today — class not started yet</h4>
+    html += `<div class="mt-2"><h4 class="font-bold dark:text-white mb-1">${isToday ? '⚠️ Scheduled today — class not started yet' : '⚠️ Scheduled by routine — no class recorded'}</h4>
       <p class="text-[11px] text-gray-500 dark:text-gray-400 mb-2">Based on the routine entered so far (some routines may still be missing).</p><div class="space-y-2">`;
     rows.forEach(x => {
       const st = parseSlotStartMinutes(x.time_slot);
       let tag, cls;
-      if (st !== null && bd.minutes >= st + 15) { tag = '⚠️ Not started'; cls = 'border-red-300 bg-red-50 dark:bg-red-900/30'; }
+      if (!isToday) { tag = '⚪ Not held'; cls = 'border-gray-200 bg-gray-50 dark:bg-gray-700'; }
+      else if (st !== null && bd.minutes >= st + 15) { tag = '⚠️ Not started'; cls = 'border-red-300 bg-red-50 dark:bg-red-900/30'; }
       else if (st !== null && bd.minutes >= st) { tag = '⏳ Time has begun'; cls = 'border-amber-300 bg-amber-50 dark:bg-amber-900/30'; }
       else { tag = '🕘 Upcoming'; cls = 'border-gray-200 bg-gray-50 dark:bg-gray-700'; }
       html += `<div class="border-2 ${cls} rounded-xl p-3 dark:text-white">
