@@ -901,10 +901,35 @@ function autoSaveMark(inp) {
   markSaveTimers[sid] = setTimeout(() => { saveMark(sid, inp.value, inp); }, 800);
 }
 
+let markClearBusy = {};
+
+async function clearMark(studentId, inputEl) {
+  const ctx = currentMarkContext;
+  if (!ctx || markClearBusy[studentId]) return;
+  markClearBusy[studentId] = true;
+  try {
+    const ok = await confirmAction('Remove this mark?', 'The saved mark of this student will be deleted.', 'Remove', '#dc2626');
+    if (!ok) {
+      if (inputEl) { inputEl.value = ctx.mMap[studentId] ?? ''; inputEl.dispatchEvent(new Event('input')); }
+      return;
+    }
+    const { data, error } = await db.rpc('t_clear_mark', { p_token: currentTeacher?.token, p_year: ctx.year, p_session_year: ctx.session_year, p_course_code: ctx.course, p_exam_type: ctx.exam, p_student_id: studentId });
+    if (error || !data?.ok) {
+      if (inputEl) { inputEl.value = ctx.mMap[studentId] ?? ''; inputEl.dispatchEvent(new Event('input')); inputEl.style.background = '#fecaca'; setTimeout(() => { if (inputEl) inputEl.style.background = ''; }, 1500); }
+      return toastError(data?.message || error?.message || 'Could not remove mark');
+    }
+    delete ctx.mMap[studentId];
+    toastSuccess('Mark removed');
+  } finally { markClearBusy[studentId] = false; }
+}
+
 async function saveMark(studentId, marks, inputEl) {
-  if (String(marks).trim() === '') return;
   const ctx = currentMarkContext;
   if (!ctx) return;
+  if (String(marks).trim() === '') {
+    if (ctx.mMap[studentId] !== undefined && ctx.mMap[studentId] !== null) await clearMark(studentId, inputEl);
+    return;
+  }
   const num = Number(banglaToEnglish(marks));
   if (isNaN(num) || num < 0 || num > 100) {
     if (inputEl) inputEl.style.background = '#fecaca';
