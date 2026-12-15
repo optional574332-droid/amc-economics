@@ -1,4 +1,38 @@
 // js/teacher.js — শিক্ষক প্যানেল: লগইন, PIN, লাইভ, Marks, Tracking
+// (সংশোধিত সংস্করণ: inline onclick-এর XSS ঝুঁকি দূর, manual attendance বাগ, marks/import গার্ড, PIN সময় ইত্যাদি)
+// ============================================================
+// SAFE CLICK DELEGATION (inline onclick-এর বদলে data-attribute)
+// ============================================================
+function initTeacherDelegatedActions() {
+  if (window._teacherActionsBound) return;
+  window._teacherActionsBound = true;
+  document.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-t-act]');
+    if (!el) return;
+    const d = el.dataset;
+    switch (d.tAct) {
+      case 'proxyDetail':
+        openStudentProxyDetail(d.id || '', d.name || '', d.roll || '');
+        break;
+      case 'trackDevice': {
+        const inp = document.getElementById('trackDeviceInput');
+        if (inp) inp.value = d.device || '';
+        searchByDeviceId();
+        break;
+      }
+      case 'changeStatus':
+        changeAttendanceStatus(d.id, d.status);
+        break;
+      case 'closeBannerPin':
+        closeActivePinFromBanner(d.id);
+        break;
+    }
+  });
+}
+initTeacherDelegatedActions();
+
+let activePinReloadTimer = null;
+
 // ============================================================
 // TEACHER PANEL
 // ============================================================
@@ -61,7 +95,6 @@ async function showTeacherTab(tab) {
     }
     const { data: myCourses } = await db.from('teacher_courses').select('*').eq('teacher_id', currentTeacher.id);
     await getCourseInfoMap();
-    const courseOpts = dedupeCourses(myCourses).map(c => `<option value="${c.course_code}|${c.year}">${escapeHtml(courseLabel(c.course_code))} — ${escapeHtml(yearLabel(c.year))}</option>`).join('') || '<option value="">No courses</option>';
     el.innerHTML = `
       <div class="space-y-4 max-w-lg">
         <div class="flex justify-between items-center gap-2 flex-wrap"><h3 class="text-lg font-bold dark:text-white">📝 Take Attendance</h3><button id="sortModeBtn" onclick="toggleSortMode()" class="text-sm px-3 py-2 rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-100 font-semibold">🔢 Roll</button></div>
@@ -84,7 +117,6 @@ async function showTeacherTab(tab) {
   else if (tab === 'manualEntry') {
     const { data: myCourses } = await db.from('teacher_courses').select('*').eq('teacher_id', currentTeacher.id);
     await getCourseInfoMap();
-    const courseOpts = dedupeCourses(myCourses).map(c => `<option value="${c.course_code}|${c.year}">${escapeHtml(courseLabel(c.course_code))} — ${escapeHtml(yearLabel(c.year))}</option>`).join('') || '<option value="">No courses</option>';
     const today = new Date().toISOString().split('T')[0];
     el.innerHTML = `
       <div class="space-y-4 max-w-lg">
@@ -98,6 +130,7 @@ async function showTeacherTab(tab) {
         <select id="meStatus" class="w-full border-2 rounded-xl p-3 dark:bg-gray-700 dark:text-white dark:border-gray-600"><option value="present">✅ Present</option><option value="absent">❌ Absent</option><option value="late">⏰ Late</option><option value="excused">📝 Excused</option></select>
         <button onclick="manualAttendance()" class="bg-amber-600 text-white px-6 py-3 rounded-xl font-bold btn-pop w-full">Save</button>
       </div>`;
+    window._meStuId = null;
     setupManualSearch();
     tpInit('me', 'meCourse', 'meSY', dedupeCourses(myCourses));
   }
@@ -107,7 +140,6 @@ async function showTeacherTab(tab) {
   else if (tab === 'markEntry') {
     const { data: myCourses } = await db.from('teacher_courses').select('*').eq('teacher_id', currentTeacher.id);
     await getCourseInfoMap();
-    const courseOpts = dedupeCourses(myCourses).map(c => `<option value="${c.course_code}|${c.year}">${escapeHtml(courseLabel(c.course_code))} — ${escapeHtml(yearLabel(c.year))}</option>`).join('') || '<option value="">No courses</option>';
     el.innerHTML = `
       <div class="space-y-4">
         <h3 class="text-lg font-bold dark:text-white">📊 Marks Entry</h3>
@@ -123,7 +155,6 @@ async function showTeacherTab(tab) {
   else if (tab === 'attendanceReport') {
     const { data: myCourses } = await db.from('teacher_courses').select('*').eq('teacher_id', currentTeacher.id);
     await getCourseInfoMap();
-    const courseOpts = '<option value="">All courses</option>' + (dedupeCourses(myCourses).map(c => `<option value="${c.course_code}|${c.year}">${escapeHtml(courseLabel(c.course_code))} — ${escapeHtml(yearLabel(c.year))}</option>`).join('') || '');
     const today = new Date().toISOString().split('T')[0];
     el.innerHTML = `
       <div class="space-y-4">
@@ -217,6 +248,10 @@ function setupManualSearch() {
   const si = document.getElementById('meSearch');
   let timer = null;
   si.addEventListener('input', (e) => {
+    // নতুন কিছু টাইপ করলে আগের সিলেক্ট করা স্টুডেন্ট বাতিল (পুরোনো স্টুডেন্টের হাজিরা সেভ হওয়া রোধ)
+    window._meStuId = null;
+    const rollEl = document.getElementById('meRoll');
+    if (rollEl) rollEl.value = '';
     const q = banglaToEnglish(e.target.value.trim());
     if (timer) clearTimeout(timer);
     if (!q || q.length < 1) { document.getElementById('meSuggestionBox').classList.add('hidden'); return; }
@@ -353,10 +388,15 @@ async function loadActivePinBanner() {
   const c = document.getElementById('activePinBannerContainer');
   if (!c) return;
   const { data } = await mySess({ active: true });
-  if (!data || !data.length) { c.innerHTML = ''; if (activeSessionCheckInterval) { clearInterval(activeSessionCheckInterval); activeSessionCheckInterval = null; } return; }
+  if (!data || !data.length) {
+    c.innerHTML = '';
+    if (activeSessionCheckInterval) { clearInterval(activeSessionCheckInterval); activeSessionCheckInterval = null; }
+    if (activePinReloadTimer) { clearTimeout(activePinReloadTimer); activePinReloadTimer = null; }
+    return;
+  }
   const s = data[0];
   await getCourseInfoMap();
-  c.innerHTML = `<div id="activePinBanner" class="mb-4 bg-gradient-to-r from-emerald-500 to-emerald-600 dark:from-emerald-700 dark:to-emerald-800 text-white p-4 rounded-2xl shadow-lg"><div class="flex items-center justify-between flex-wrap gap-3"><div><p class="text-xs opacity-90">🟢 Active class</p><p class="font-bold text-lg"><span class="num-display">${escapeHtml(courseLabel(s.course_code))}</span> — PIN: <span class="font-mono text-2xl tracking-wider num-display">${escapeHtml(s.pin)}</span></p><p class="text-xs opacity-90 mt-1">📅 <span class="num-display">${escapeHtml(s.date)}</span> · ⏰ <span id="bannerTimer" class="num-display">...</span></p></div><button onclick="closeActivePinFromBanner('${escapeHtml(s.id)}')" class="bg-white text-red-600 px-4 py-2 rounded-xl font-bold btn-pop text-sm">🔒 Close PIN</button></div></div>`;
+  c.innerHTML = `<div id="activePinBanner" class="mb-4 bg-gradient-to-r from-emerald-500 to-emerald-600 dark:from-emerald-700 dark:to-emerald-800 text-white p-4 rounded-2xl shadow-lg"><div class="flex items-center justify-between flex-wrap gap-3"><div><p class="text-xs opacity-90">🟢 Active class</p><p class="font-bold text-lg"><span class="num-display">${escapeHtml(courseLabel(s.course_code))}</span> — PIN: <span class="font-mono text-2xl tracking-wider num-display">${escapeHtml(s.pin)}</span></p><p class="text-xs opacity-90 mt-1">📅 <span class="num-display">${escapeHtml(s.date)}</span> · ⏰ <span id="bannerTimer" class="num-display">...</span></p></div><button data-t-act="closeBannerPin" data-id="${escapeHtml(s.id)}" class="bg-white text-red-600 px-4 py-2 rounded-xl font-bold btn-pop text-sm">🔒 Close PIN</button></div></div>`;
   if (activeSessionCheckInterval) clearInterval(activeSessionCheckInterval);
   const expiry = new Date(s.expires_at).getTime();
   const tick = () => {
@@ -367,7 +407,9 @@ async function loadActivePinBanner() {
     el.textContent = `${m}:${String(sec).padStart(2, '0')} left`;
   };
   tick(); activeSessionCheckInterval = setInterval(tick, 1000);
-  setTimeout(() => { if (currentTeacher) loadActivePinBanner(); }, 30000);
+  // একটি মাত্র রিলোড টাইমার রাখা হয়, যাতে একাধিক চেইন তৈরি না হয়
+  if (activePinReloadTimer) clearTimeout(activePinReloadTimer);
+  activePinReloadTimer = setTimeout(() => { activePinReloadTimer = null; if (currentTeacher) loadActivePinBanner(); }, 30000);
 }
 
 async function closeActivePinFromBanner(sessionId) {
@@ -376,7 +418,7 @@ async function closeActivePinFromBanner(sessionId) {
   showGlobalLoader();
   try {
     const { data, error } = await db.rpc('t_close_session', { p_token: currentTeacher.token, p_session_id: sessionId });
-    if (error || !data.ok) return toastError(data?.message || error?.message);
+    if (error || !data?.ok) return toastError(data?.message || error?.message);
     toastSuccess('PIN closed');
     loadActivePinBanner();
     const tc = document.getElementById('teacherContent');
@@ -407,7 +449,10 @@ async function generatePin() {
     });
     if (error || !data || !data.ok) return toastError((data && data.message) || 'PIN generation failed');
     toastSuccess('PIN generated');
-    renderPinDisplay(data.pin, data.session_id, 45, new Date(Date.now() + 45 * 60000).toISOString());
+    // সার্ভার expires_at পাঠালে সেটাই ব্যবহার হবে, নইলে আগের ৪৫ মিনিট ডিফল্ট
+    const expiresAt = data.expires_at || new Date(Date.now() + 45 * 60000).toISOString();
+    const minutesLeft = Math.max(0, Math.floor((new Date(expiresAt).getTime() - Date.now()) / 60000));
+    renderPinDisplay(data.pin, data.session_id, minutesLeft, expiresAt);
     loadActivePinBanner();
   } finally { hideGlobalLoader(); }
 }
@@ -466,7 +511,7 @@ async function loadLiveSessions() {
     const isLive = s.is_active && new Date(s.expires_at).getTime() > Date.now();
     const isBulk = s.session === 'ALL';
     const label = isBulk ? 'Bulk Attendance' : (isLive ? `Live — PIN ${escapeHtml(s.pin)}` : `Closed — PIN ${escapeHtml(s.pin)}`);
-    return `<option value="${s.id}">${escapeHtml(courseLabel(s.course_code))} — ${escapeHtml(s.date)} — ${label}</option>`;
+    return `<option value="${escapeHtml(s.id)}">${escapeHtml(courseLabel(s.course_code))} — ${escapeHtml(s.date)} — ${label}</option>`;
   }).join('') || '<option>No sessions today</option>';
   if (data.length) {
     sel.onchange = () => subscribeLive(sel.value);
@@ -610,9 +655,9 @@ async function loadTeacherAttendanceReport() {
   if (!fromDate || !toDate) { area.innerHTML = '<p class="text-red-500 text-center py-4">Pick both dates</p>'; return; }
   area.innerHTML = '<p class="text-center py-4 dark:text-gray-300">⏳...</p>';
   await getCourseInfoMap();
-  let fy = document.getElementById('tarYear').value, fc = null;
+  let fy = document.getElementById('tarYear')?.value || '', fc = null;
   if (cv) [fc, fy] = cv.split('|');
-  const fsy = document.getElementById('tarSY').value;
+  const fsy = document.getElementById('tarSY')?.value || '';
   let q = mySess({ from: fromDate, to: toDate, session_year: fsy, year: fy, course: fc });
 
   const { data: ownSessions, error: sErr } = await q;
@@ -697,7 +742,7 @@ function renderTeacherAttendanceReport() {
                   ${sortStudents(records.map(r => ({ class_roll: r.students?.class_roll || '', ...r }))).map(r => {
                     const icons = { present: '✅ Present', absent: '❌ Absent', late: '⏰ Late', excused: '📝 Excused' };
                     const dt = r.marked_at ? new Date(r.marked_at) : null;
-                    return `<tr class="dark:text-white"><td class="p-2 border dark:border-gray-600 text-center num-cell">${escapeHtml(r.students?.class_roll || '-')}</td><td class="p-2 border dark:border-gray-600 text-center num-cell">${escapeHtml(r.students?.reg_no || '-')}</td><td class="p-2 border dark:border-gray-600">${escapeHtml(r.students?.name || '-')}</td><td class="p-2 border dark:border-gray-600 text-center num-display">${dt ? dt.toLocaleTimeString('en-GB', {hour: '2-digit', minute: '2-digit'}) : '-'}</td><td class="p-2 border dark:border-gray-600 text-center"><span class="device-badge">${shortDevice(r.device_id)}</span></td><td class="p-2 border dark:border-gray-600 text-center"><button onclick="changeAttendanceStatus('${r.id}', '${r.status}')" class="bg-gray-100 dark:bg-gray-600 px-2 py-1 rounded text-xs hover:bg-indigo-100 dark:hover:bg-indigo-800">${icons[r.status] || r.status}</button></td></tr>`;
+                    return `<tr class="dark:text-white"><td class="p-2 border dark:border-gray-600 text-center num-cell">${escapeHtml(r.students?.class_roll || '-')}</td><td class="p-2 border dark:border-gray-600 text-center num-cell">${escapeHtml(r.students?.reg_no || '-')}</td><td class="p-2 border dark:border-gray-600">${escapeHtml(r.students?.name || '-')}</td><td class="p-2 border dark:border-gray-600 text-center num-display">${dt ? dt.toLocaleTimeString('en-GB', {hour: '2-digit', minute: '2-digit'}) : '-'}</td><td class="p-2 border dark:border-gray-600 text-center"><span class="device-badge">${escapeHtml(shortDevice(r.device_id))}</span></td><td class="p-2 border dark:border-gray-600 text-center"><button data-t-act="changeStatus" data-id="${escapeHtml(r.id)}" data-status="${escapeHtml(r.status)}" class="bg-gray-100 dark:bg-gray-600 px-2 py-1 rounded text-xs hover:bg-indigo-100 dark:hover:bg-indigo-800">${escapeHtml(icons[r.status] || r.status)}</button></td></tr>`;
                   }).join('')}
                 </tbody>
               </table>`}
@@ -783,7 +828,8 @@ async function loadMarkEntry() {
 
     let existing;
     if (currentTeacher?.token) {
-      const { data: er } = await db.rpc('t_get_marks', { p_token: currentTeacher.token, p_year: year, p_course_code: course, p_exam_type: exam, p_session_year: session_year });
+      const { data: er, error: markErr } = await db.rpc('t_get_marks', { p_token: currentTeacher.token, p_year: year, p_course_code: course, p_exam_type: exam, p_session_year: session_year });
+      if (markErr) return toastError('Could not load saved marks: ' + (markErr.message || 'Database error'));
       existing = (er || []).map(m => ({ student_id: m.student_id, marks: m.mark_value, is_published: m.is_published }));
     } else {
       ({ data: existing } = await db.from('marks').select('student_id, marks, is_published').eq('year', year).eq('session_year', session_year).eq('course_code', course).eq('exam_type', exam));
@@ -1000,10 +1046,11 @@ async function importMarksExcel() {
   if (!file) return toastWarning('Select file');
   const ctx = currentMarkContext;
   if (!ctx) return;
+  if (ctx.isPublished) return toastWarning('Marks are published. Unpublish first to import.');
   const status = document.getElementById('marksStatus');
   status.innerHTML = '<p class="text-gray-500">⏳...</p>';
   const map = {};
-  ctx.students.forEach(s => { map[s.class_roll] = s.id; });
+  ctx.students.forEach(s => { map[String(s.class_roll).trim()] = s.id; });
   const reader = new FileReader();
   reader.onload = async (e) => {
     try {
@@ -1019,10 +1066,13 @@ async function importMarksExcel() {
         if (mv === '' || mv === undefined || mv === null) continue;
         const num = Number(banglaToEnglish(mv));
         if (isNaN(num) || num < 0 || num > 100) { iv++; continue; }
-        const { error } = await db.rpc('t_save_mark', { p_token: currentTeacher?.token, p_year: ctx.year, p_session_year: ctx.session_year, p_course_code: ctx.course, p_exam_type: ctx.exam, p_student_id: sid, p_marks: num });
-        if (error) iv++; else { ok++; ctx.mMap[sid] = num; }
+        const { data, error } = await db.rpc('t_save_mark', { p_token: currentTeacher?.token, p_year: ctx.year, p_session_year: ctx.session_year, p_course_code: ctx.course, p_exam_type: ctx.exam, p_student_id: sid, p_marks: num });
+        if (error || !data?.ok) iv++; else { ok++; ctx.mMap[sid] = num; }
       }
-      status.innerHTML = `<div class="bg-emerald-50 dark:bg-emerald-900/30 p-4 rounded-xl"><p class="font-bold text-emerald-700 dark:text-emerald-300 mb-2">✅ Import done</p><p class="text-sm dark:text-white">✓ Success: <span class="num-display">${ok}</span></p><p class="text-sm dark:text-white">✗ Not found: <span class="num-display">${nf}</span></p><p class="text-sm dark:text-white">❌ Invalid: <span class="num-display">${iv}</span></p></div>`;
+      const hasProblem = nf > 0 || iv > 0;
+      const boxCls = hasProblem ? 'bg-amber-50 dark:bg-amber-900/30' : 'bg-emerald-50 dark:bg-emerald-900/30';
+      const titleCls = hasProblem ? 'text-amber-700 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-300';
+      status.innerHTML = `<div class="${boxCls} p-4 rounded-xl"><p class="font-bold ${titleCls} mb-2">${hasProblem ? '⚠️ Import finished with issues' : '✅ Import done'}</p><p class="text-sm dark:text-white">✓ Success: <span class="num-display">${ok}</span></p><p class="text-sm dark:text-white">✗ Not found: <span class="num-display">${nf}</span></p><p class="text-sm dark:text-white">❌ Invalid / rejected: <span class="num-display">${iv}</span></p></div>`;
       renderMarksGrid(window.innerWidth < 768 ? 'card' : 'grid');
     } catch (err) { status.innerHTML = `<p class="text-red-500">❌ ${escapeHtml(err.message)}</p>`; }
   };
@@ -1043,8 +1093,7 @@ function getTrackingDateFilter() {
     toastWarning('Date From cannot be later than Date To');
     return null;
   }
-  const nextDay = to ? new Date(Date.UTC(Number(to.slice(0,4)), Number(to.slice(5,7))-1, Number(to.slice(8,10))+1)).toISOString().slice(0,10) : '';
-  return { from, to, nextDay };
+  return { from, to };
 }
 
 async function searchByDeviceId() {
@@ -1127,7 +1176,10 @@ function renderTrackingResult({ type, title, records, summary, flags, truncated 
   if (type === 'device') {
     summaryHtml = `<div class="grid grid-cols-2 md:grid-cols-4 gap-2 mb-3"><div class="bg-indigo-50 dark:bg-indigo-900/30 p-3 rounded-xl text-center"><p class="text-xs text-indigo-600 dark:text-indigo-300">Total</p><p class="text-2xl font-bold text-indigo-800 dark:text-indigo-200 num-display">${summary.totalAttendances}</p></div><div class="bg-emerald-50 dark:bg-emerald-900/30 p-3 rounded-xl text-center"><p class="text-xs text-emerald-600 dark:text-emerald-300">Unique students</p><p class="text-2xl font-bold text-emerald-800 dark:text-emerald-200 num-display">${summary.uniqueStudents}</p></div><div class="bg-cyan-50 dark:bg-cyan-900/30 p-3 rounded-xl text-center"><p class="text-xs text-cyan-600 dark:text-cyan-300">Unique courses</p><p class="text-2xl font-bold text-cyan-800 dark:text-cyan-200 num-display">${summary.uniqueCourses}</p></div><div class="bg-amber-50 dark:bg-amber-900/30 p-3 rounded-xl text-center"><p class="text-xs text-amber-600 dark:text-amber-300">Date range</p><p class="text-xs font-bold text-amber-800 dark:text-amber-200 num-display">${summary.firstDate ? new Date(summary.firstDate).toLocaleDateString('en-GB') : '-'}<br>→<br>${summary.lastDate ? new Date(summary.lastDate).toLocaleDateString('en-GB') : '-'}</p></div></div>`;
   } else {
-    summaryHtml = `<div class="grid grid-cols-3 gap-2 mb-3"><div class="bg-indigo-50 dark:bg-indigo-900/30 p-3 rounded-xl text-center"><p class="text-xs text-indigo-600 dark:text-indigo-300">Total</p><p class="text-2xl font-bold text-indigo-800 dark:text-indigo-200 num-display">${summary.totalAttendances}</p></div><div class="bg-purple-50 dark:bg-purple-900/30 p-3 rounded-xl text-center"><p class="text-xs text-purple-600 dark:text-purple-300">Devices used</p><p class="text-2xl font-bold text-purple-800 dark:text-purple-200 num-display">${summary.uniqueDevices}</p></div><div class="bg-amber-50 dark:bg-amber-900/30 p-3 rounded-xl text-center"><p class="text-xs text-amber-600 dark:text-amber-300">Date range</p><p class="text-xs font-bold text-amber-800 dark:text-amber-200 num-display">${summary.firstDate ? new Date(summary.firstDate).toLocaleDateString('en-GB') : '-'}<br>→<br>${summary.lastDate ? new Date(summary.lastDate).toLocaleDateString('en-GB') : '-'}</p></div></div>`;
+    const pid = summary.student?.id;
+    const pname = summary.student?.name || '';
+    const proll = summary.student?.class_roll || '';
+    summaryHtml = `${pid ? `<div class="mb-3"><button data-t-act="proxyDetail" data-id="${escapeHtml(pid)}" data-name="${escapeHtml(pname)}" data-roll="${escapeHtml(proll)}" class="bg-rose-600 text-white px-3 py-2 rounded-lg font-bold btn-pop text-xs">🆔 Who Marked / Marked For (Proxy Details)</button></div>` : ''}<div class="grid grid-cols-3 gap-2 mb-3"><div class="bg-indigo-50 dark:bg-indigo-900/30 p-3 rounded-xl text-center"><p class="text-xs text-indigo-600 dark:text-indigo-300">Total</p><p class="text-2xl font-bold text-indigo-800 dark:text-indigo-200 num-display">${summary.totalAttendances}</p></div><div class="bg-purple-50 dark:bg-purple-900/30 p-3 rounded-xl text-center"><p class="text-xs text-purple-600 dark:text-purple-300">Devices used</p><p class="text-2xl font-bold text-purple-800 dark:text-purple-200 num-display">${summary.uniqueDevices}</p></div><div class="bg-amber-50 dark:bg-amber-900/30 p-3 rounded-xl text-center"><p class="text-xs text-amber-600 dark:text-amber-300">Date range</p><p class="text-xs font-bold text-amber-800 dark:text-amber-200 num-display">${summary.firstDate ? new Date(summary.firstDate).toLocaleDateString('en-GB') : '-'}<br>→<br>${summary.lastDate ? new Date(summary.lastDate).toLocaleDateString('en-GB') : '-'}</p></div></div>`;
   }
 
   const truncatedHtml = truncated ? '<div class="bg-amber-50 dark:bg-amber-900/30 border border-amber-300 rounded-lg p-2 text-sm text-amber-800 dark:text-amber-200">Showing the latest 500 records only. Narrow the date range for a complete view.</div>' : '';
@@ -1137,7 +1189,7 @@ function renderTrackingResult({ type, title, records, summary, flags, truncated 
     flagsHtml = `<div class="bg-red-50 dark:bg-red-900/30 border-2 border-red-300 dark:border-red-700 p-3 rounded-xl mb-3"><p class="font-bold text-red-700 dark:text-red-300 mb-2">🚩 Suspicious activity</p>${flags.map(f => `<div class="bg-white dark:bg-gray-700 p-2 rounded-lg mb-1"><span class="suspicious-flag">${f.type === 'many_students' ? '👥' : '⚡'}</span><span class="text-sm dark:text-white ml-2">${escapeHtml(f.message)}</span></div>`).join('')}</div>`;
   }
 
-  const tableHtml = `<div class="overflow-x-auto max-h-[500px] overflow-y-auto"><table class="min-w-full text-xs border dark:border-gray-600"><thead class="bg-gray-100 dark:bg-gray-700 sticky top-0"><tr><th class="p-2 border dark:border-gray-600 dark:text-white">Date</th><th class="p-2 border dark:border-gray-600 dark:text-white">Time</th><th class="p-2 border dark:border-gray-600 dark:text-white">Student</th><th class="p-2 border dark:border-gray-600 dark:text-white">Course</th><th class="p-2 border dark:border-gray-600 dark:text-white">Device</th><th class="p-2 border dark:border-gray-600 dark:text-white">Status</th></tr></thead><tbody>${records.map(r => { const stIcons = { present: '✅', absent: '❌', late: '⏰', excused: '📝' }; const dt = r.marked_at ? new Date(r.marked_at) : null; return `<tr class="hover:bg-gray-50 dark:hover:bg-gray-700 dark:text-white"><td class="p-2 border dark:border-gray-600 text-center num-display">${dt ? dt.toLocaleDateString('en-GB') : '-'}</td><td class="p-2 border dark:border-gray-600 text-center num-display">${dt ? dt.toLocaleTimeString('en-GB', {hour: '2-digit', minute: '2-digit'}) : '-'}</td><td class="p-2 border dark:border-gray-600">${escapeHtml(r.students?.name || '-')} <span class="text-xs text-gray-500 num-display">(${escapeHtml(r.students?.class_roll || '-')})</span></td><td class="p-2 border dark:border-gray-600 text-center num-display">${escapeHtml(r.attendance_sessions?.course_code ? courseLabel(r.attendance_sessions.course_code) : '-')}</td><td class="p-2 border dark:border-gray-600 text-center"><span class="device-badge">${shortDevice(r.device_id)}</span></td><td class="p-2 border dark:border-gray-600 text-center">${stIcons[r.status] || r.status}</td></tr>`; }).join('')}</tbody></table></div>`;
+  const tableHtml = `<div class="overflow-x-auto max-h-[500px] overflow-y-auto"><table class="min-w-full text-xs border dark:border-gray-600"><thead class="bg-gray-100 dark:bg-gray-700 sticky top-0"><tr><th class="p-2 border dark:border-gray-600 dark:text-white">Date</th><th class="p-2 border dark:border-gray-600 dark:text-white">Time</th><th class="p-2 border dark:border-gray-600 dark:text-white">Student</th><th class="p-2 border dark:border-gray-600 dark:text-white">Course</th><th class="p-2 border dark:border-gray-600 dark:text-white">Device</th><th class="p-2 border dark:border-gray-600 dark:text-white">Status</th></tr></thead><tbody>${records.map(r => { const stIcons = { present: '✅', absent: '❌', late: '⏰', excused: '📝' }; const dt = r.marked_at ? new Date(r.marked_at) : null; return `<tr class="hover:bg-gray-50 dark:hover:bg-gray-700 dark:text-white"><td class="p-2 border dark:border-gray-600 text-center num-display">${dt ? dt.toLocaleDateString('en-GB') : '-'}</td><td class="p-2 border dark:border-gray-600 text-center num-display">${dt ? dt.toLocaleTimeString('en-GB', {hour: '2-digit', minute: '2-digit'}) : '-'}</td><td class="p-2 border dark:border-gray-600">${escapeHtml(r.students?.name || '-')} <span class="text-xs text-gray-500 num-display">(${escapeHtml(r.students?.class_roll || '-')})</span></td><td class="p-2 border dark:border-gray-600 text-center num-display">${escapeHtml(r.attendance_sessions?.course_code ? courseLabel(r.attendance_sessions.course_code) : '-')}</td><td class="p-2 border dark:border-gray-600 text-center"><span class="device-badge">${escapeHtml(shortDevice(r.device_id))}</span></td><td class="p-2 border dark:border-gray-600 text-center">${escapeHtml(stIcons[r.status] || r.status)}</td></tr>`; }).join('')}</tbody></table></div>`;
 
   area.innerHTML = `<div class="bg-white dark:bg-gray-700 border-2 border-orange-200 dark:border-orange-700 rounded-xl p-4 space-y-3"><h4 class="font-bold text-orange-700 dark:text-orange-300">🔍 ${escapeHtml(title)}</h4>${summaryHtml}${truncatedHtml}${flagsHtml}<p class="text-xs text-gray-500 dark:text-gray-400">${records.length} records shown</p>${tableHtml}<div class="flex gap-2 mt-3"><button onclick="exportTrackingExcel()" class="flex-1 bg-emerald-600 text-white py-2 rounded-lg font-bold btn-pop text-sm">📊 Excel</button><button onclick="exportTrackingPDF()" class="flex-1 bg-red-600 text-white py-2 rounded-lg font-bold btn-pop text-sm">📄 PDF</button></div></div>`;
   window.currentTrackingData = { type, title, records, summary, flags };
@@ -1182,8 +1234,8 @@ async function loadTeacherProxySummary() {
     const devices = data.by_device || [];
     const th = 'p-2 border dark:border-gray-600 dark:text-white';
     const td = 'p-2 border dark:border-gray-600 text-center num-display';
-    const studentRows = students.map(r => `<tr class="dark:text-white ${r.proxy_count > 0 ? 'bg-amber-50 dark:bg-amber-900/20' : ''}"><td class="${td}">${escapeHtml(r.submitter_roll)}</td><td class="p-2 border dark:border-gray-600">${escapeHtml(r.submitter_name)}</td><td class="${td}">${r.total_submitted}</td><td class="${td}">${r.self_count}</td><td class="${td} font-bold ${r.proxy_count > 0 ? 'text-red-600' : ''}">${r.proxy_count}</td><td class="${td}">${r.unique_students}</td><td class="${td}">${r.unique_devices}</td></tr>`).join('');
-    const deviceRows = devices.map(r => `<tr class="dark:text-white"><td class="p-2 border dark:border-gray-600"><span class="device-badge">${escapeHtml(shortDevice(r.device_id))}</span> <button onclick="document.getElementById('trackDeviceInput').value='${attrEsc(r.device_id)}'; searchByDeviceId();" class="text-xs text-indigo-600 underline ml-1">track</button></td><td class="${td}">${r.max_students_in_one_class}</td><td class="${td}">${r.shared_classes}</td><td class="${td}">${r.total_marks}</td></tr>`).join('');
+    const studentRows = students.map(r => `<tr class="dark:text-white ${r.proxy_count > 0 ? 'bg-amber-50 dark:bg-amber-900/20' : ''}"><td class="${td}">${escapeHtml(r.submitter_roll)}</td><td class="p-2 border dark:border-gray-600"><div class="flex items-center justify-between gap-2"><span>${escapeHtml(r.submitter_name)}</span><button data-t-act="proxyDetail" data-id="${escapeHtml(r.submitter_id)}" data-name="${escapeHtml(r.submitter_name)}" data-roll="${escapeHtml(r.submitter_roll)}" class="bg-indigo-600 text-white px-2 py-0.5 rounded text-[11px] font-bold btn-pop shrink-0">🔍 Details</button></div></td><td class="${td}">${r.total_submitted}</td><td class="${td}">${r.self_count}</td><td class="${td} font-bold ${r.proxy_count > 0 ? 'text-red-600' : ''}">${r.proxy_count}</td><td class="${td}">${r.unique_students}</td><td class="${td}">${r.unique_devices}</td></tr>`).join('');
+    const deviceRows = devices.map(r => `<tr class="dark:text-white"><td class="p-2 border dark:border-gray-600"><span class="device-badge">${escapeHtml(shortDevice(r.device_id))}</span> <button data-t-act="trackDevice" data-device="${escapeHtml(r.device_id || '')}" class="text-xs text-indigo-600 underline ml-1">track</button></td><td class="${td}">${r.max_students_in_one_class}</td><td class="${td}">${r.shared_classes}</td><td class="${td}">${r.total_marks}</td></tr>`).join('');
     area.innerHTML = `<div class="bg-white dark:bg-gray-700 border-2 border-red-200 dark:border-red-700 rounded-xl p-4 space-y-4">
       <h4 class="font-bold text-red-700 dark:text-red-300">🆔 ID-wise Attendance Submission Summary</h4>
       <p class="text-xs text-gray-500 dark:text-gray-400">Only attendance submitted after student login is counted here. "For others" means the student submitted attendance for a different student.</p>
@@ -1191,5 +1243,51 @@ async function loadTeacherProxySummary() {
       <h4 class="font-bold text-orange-700 dark:text-orange-300">📱 Devices used for several students in the same class</h4>
       ${devices.length ? `<div class="overflow-x-auto max-h-[320px] overflow-y-auto"><table class="min-w-full text-xs border dark:border-gray-600"><thead class="bg-gray-100 dark:bg-gray-700 sticky top-0"><tr><th class="${th} text-left">Device</th><th class="${th}">Max students in one class</th><th class="${th}">Classes</th><th class="${th}">Total marks</th></tr></thead><tbody>${deviceRows}</tbody></table></div>` : '<p class="text-sm text-gray-400 text-center py-3">No shared-device pattern found</p>'}
     </div>`;
+  } finally { hideGlobalLoader(); }
+}
+
+async function openStudentProxyDetail(studentId, studentName, studentRoll) {
+  const dateFilter = getTrackingDateFilter();
+  if (!dateFilter) return;
+  showGlobalLoader();
+  try {
+    const { data, error } = await db.rpc('t_teacher_proxy_detail', {
+      p_token: currentTeacher.token,
+      p_student_id: studentId,
+      p_from: dateFilter.from || null,
+      p_to: dateFilter.to || null
+    });
+    if (error || !data?.ok) return toastError(data?.message || error?.message || 'Could not load proxy details');
+    const forOthers = data.submitted_for_others || [];
+    const byOthers = data.submitted_by_others || [];
+    const th = 'p-1.5 border dark:border-gray-600 dark:text-white text-left';
+    const td = 'p-1.5 border dark:border-gray-600 dark:text-white';
+    const forRows = forOthers.map(r => `<tr><td class="${td} num-display">${escapeHtml(r.date)}</td><td class="${td} num-display">${escapeHtml(r.course_code)}</td><td class="${td} font-semibold">${escapeHtml(r.student_name)}</td><td class="${td} num-display">${escapeHtml(r.student_roll)}</td><td class="${td}"><span class="device-badge">${escapeHtml(shortDevice(r.device_id))}</span></td></tr>`).join('');
+    const byRows = byOthers.map(r => `<tr><td class="${td} num-display">${escapeHtml(r.date)}</td><td class="${td} num-display">${escapeHtml(r.course_code)}</td><td class="${td} font-semibold">${escapeHtml(r.submitter_name)}</td><td class="${td} num-display">${escapeHtml(r.submitter_roll)}</td><td class="${td}"><span class="device-badge">${escapeHtml(shortDevice(r.device_id))}</span></td></tr>`).join('');
+    const truncNote = '<p class="text-[11px] text-amber-700 dark:text-amber-300 mt-1">⚠️ সর্বশেষ ৩০০টি রেকর্ড দেখানো হচ্ছে। সম্পূর্ণ দেখতে তারিখের পরিসর ছোট করুন।</p>';
+
+    document.getElementById('attendanceModal').classList.remove('hidden');
+    document.getElementById('modalContent').innerHTML = `
+      <div class="space-y-4 text-left max-h-[75vh] overflow-y-auto">
+        <div class="flex justify-between items-center">
+          <div>
+            <h3 class="text-lg font-bold text-gray-800 dark:text-white">🆔 ${escapeHtml(studentName)}</h3>
+            <p class="text-xs text-gray-500 dark:text-gray-400 num-display">Roll: ${escapeHtml(studentRoll || '-')}</p>
+          </div>
+          <button onclick="closeModal()" class="text-gray-400 hover:text-gray-700 text-xl font-bold">✕</button>
+        </div>
+
+        <div>
+          <h4 class="font-bold text-sm text-rose-700 dark:text-rose-300 mb-1.5">📤 অন্য যে বন্ধুদের হাজিরা দিয়েছে (${forOthers.length}${data.for_others_truncated ? '+' : ''})</h4>
+          ${forOthers.length ? `<div class="overflow-x-auto max-h-48 overflow-y-auto"><table class="min-w-full text-xs border dark:border-gray-600"><thead class="bg-gray-100 dark:bg-gray-700"><tr><th class="${th}">Date</th><th class="${th}">Course</th><th class="${th}">Friend Name</th><th class="${th}">Roll</th><th class="${th}">Device</th></tr></thead><tbody>${forRows}</tbody></table></div>${data.for_others_truncated ? truncNote : ''}` : '<p class="text-xs text-gray-400 bg-gray-50 dark:bg-gray-700 p-2 rounded">কোনো বন্ধুর হাজিরা দেয়নি।</p>'}
+        </div>
+
+        <div>
+          <h4 class="font-bold text-sm text-amber-700 dark:text-amber-300 mb-1.5">📥 এর হাজিরা যে বন্ধু / আইডি দিয়ে দিয়েছে (${byOthers.length}${data.by_others_truncated ? '+' : ''})</h4>
+          ${byOthers.length ? `<div class="overflow-x-auto max-h-48 overflow-y-auto"><table class="min-w-full text-xs border dark:border-gray-600"><thead class="bg-gray-100 dark:bg-gray-700"><tr><th class="${th}">Date</th><th class="${th}">Course</th><th class="${th}">Submitted By</th><th class="${th}">Roll</th><th class="${th}">Device</th></tr></thead><tbody>${byRows}</tbody></table></div>${data.by_others_truncated ? truncNote : ''}` : '<p class="text-xs text-gray-400 bg-gray-50 dark:bg-gray-700 p-2 rounded">অন্য কোনো আইডি থেকে এর হাজিরা দেওয়া হয়নি।</p>'}
+        </div>
+
+        <button onclick="closeModal()" class="w-full bg-gray-800 dark:bg-gray-600 text-white py-2.5 rounded-xl font-bold text-sm">Close</button>
+      </div>`;
   } finally { hideGlobalLoader(); }
 }
