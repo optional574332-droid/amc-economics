@@ -4,10 +4,10 @@
 // Updated: 2026-11-05
 // ============================================================
 
-const CACHE_NAME    = 'amc-attendance-v26';
-const STATIC_CACHE  = 'amc-static-v26';
-const DYNAMIC_CACHE = 'amc-dynamic-v26';
-const CDN_CACHE     = 'amc-cdn-v26';
+const CACHE_NAME    = 'amc-attendance-v28';
+const STATIC_CACHE  = 'amc-static-v28';
+const DYNAMIC_CACHE = 'amc-dynamic-v28';
+const CDN_CACHE     = 'amc-cdn-v28';
 
 const urlsToCache = [
   './',

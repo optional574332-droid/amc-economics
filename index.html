@@ -172,8 +172,9 @@
     <h2 class="text-2xl font-extrabold text-gray-800 dark:text-white mb-6">🎓 Student Login</h2>
     <input id="studentSession" placeholder="Session (e.g., 2024-25)" class="w-full border-2 border-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-white rounded-xl p-3 mb-3 focus:border-indigo-500 focus:outline-none">
     <input id="studentRoll" placeholder="Class Roll / Reg No" class="w-full border-2 border-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-white rounded-xl p-3 mb-3 focus:border-indigo-500 focus:outline-none">
-    <input id="studentRegVerify" placeholder="Registration No (if exists)" class="w-full border-2 border-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-white rounded-xl p-3 mb-2 focus:border-indigo-500 focus:outline-none">
-    <p class="text-xs text-gray-500 mb-4">💡 If a registration number exists in the database, it must be provided</p>
+    <input id="studentRegVerify" placeholder="Registration No (if exists)" class="w-full border-2 border-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-white rounded-xl p-3 mb-3 focus:border-indigo-500 focus:outline-none">
+    <input id="studentPassword" type="password" autocomplete="current-password" placeholder="Password (leave blank on first login)" class="w-full border-2 border-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-white rounded-xl p-3 mb-2 focus:border-indigo-500 focus:outline-none">
+    <p class="text-xs text-gray-500 mb-4">💡 First time? Leave Password blank and press Login: you will be asked to create your own password. After an admin reset, type the temporary password given to you.</p>
     <button id="studentLoginBtn" onclick="studentLogin()" class="w-full bg-pink-700 text-white py-3 rounded-xl btn-pop font-bold">Login</button>
     <p id="studentErr" role="alert" aria-live="polite" class="text-red-600 dark:text-red-400 text-sm mt-2 font-semibold"></p>
   </div>
