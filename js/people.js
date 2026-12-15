@@ -477,7 +477,7 @@ async function loadStudentList() {
   if (year) q = q.eq('year', year);
   if (status) q = q.eq('status', status);
   const { data, error } = await q;
-  if (error) { document.getElementById('studentListArea').innerHTML = `<p class="text-red-500">❌ ${error.message}</p>`; return; }
+  if (error) { document.getElementById('studentListArea').innerHTML = `<p class="text-red-500">❌ ${escapeHtml(error.message)}</p>`; return; }
   let students = sortStudents(data || []);
   if (search) students = rankStudentsByQuery(students, search);
   if (!students.length) { document.getElementById('studentListArea').innerHTML = `<p class="text-gray-400 text-sm text-center py-8">Nothing found</p>`; return; }
@@ -511,7 +511,8 @@ async function showStudentActions(id) {
       <button class="action-status bg-amber-500 text-white py-2.5 rounded-lg text-sm font-bold btn-pop" data-status="tc">📤 TC</button>
       <button class="action-status bg-gray-500 text-white py-2.5 rounded-lg text-sm font-bold btn-pop" data-status="inactive">❌ Inactive</button>
       <button class="action-status bg-emerald-500 text-white py-2.5 rounded-lg text-sm font-bold btn-pop" data-status="graduated">🎓 Graduated</button>
-      <button class="action-status bg-blue-500 text-white py-2.5 rounded-lg text-sm font-bold btn-pop col-span-2" data-status="active">✅ Reactivate</button>
+      <button class="action-status bg-blue-500 text-white py-2.5 rounded-lg text-sm font-bold btn-pop" data-status="active">✅ Reactivate</button>
+      <button class="action-reset-pwd bg-purple-600 text-white py-2.5 rounded-lg text-sm font-bold btn-pop">🔑 Reset Password</button>
     </div>
     <hr class="my-3 dark:border-gray-600">
     <button class="action-delete w-full bg-red-600 text-white py-3 rounded-xl font-bold btn-pop">🗑️ Delete</button>
@@ -519,6 +520,7 @@ async function showStudentActions(id) {
   `;
   c.querySelector('.action-edit').addEventListener('click', () => editStudent(stu));
   c.querySelectorAll('.action-status').forEach(b => b.addEventListener('click', () => changeStudentStatus(id, b.dataset.status)));
+  c.querySelector('.action-reset-pwd')?.addEventListener('click', () => resetStudentPassword(id, stu.name));
   c.querySelector('.action-delete').addEventListener('click', () => deleteStudentPermanently(id, stu.name));
 }
 
@@ -603,5 +605,24 @@ async function deleteStudentPermanently(id, name) {
     closeModal();
     toastSuccess('Deleted');
     loadStudentList();
+  } finally { hideGlobalLoader(); }
+}
+
+async function resetStudentPassword(studentId, studentName) {
+  const ok = await confirmAction('Reset Password?', `Reset password for ${studentName}? They will be required to set a new password on next login.`, 'Reset Password', '#7c3aed');
+  if (!ok) return;
+  showGlobalLoader();
+  try {
+    const { data, error } = await db.rpc('admin_reset_student_password', { p_student_id: studentId });
+    if (error || !data?.ok) return toastError(data?.message || error?.message || 'Reset failed');
+    closeModal();
+    await Swal.fire({
+      icon: 'success',
+      title: 'Temporary password',
+      html: `<p class="text-sm mb-2">${escapeHtml(data.name || studentName)}</p>
+        <p style="font-size:34px;font-weight:700;letter-spacing:6px;font-family:monospace">${escapeHtml(data.temp_password)}</p>
+        <p class="text-sm mt-3">Tell this to the student privately. At the next login the student must choose a new password. This code is shown only once.</p>`,
+      confirmButtonText: 'Done'
+    });
   } finally { hideGlobalLoader(); }
 }

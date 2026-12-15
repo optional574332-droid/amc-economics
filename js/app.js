@@ -41,7 +41,18 @@ document.addEventListener('keydown', event => { if (event.key === 'Escape') clos
   const { data: { session } } = await db.auth.getSession();
   if (session) {
     const { data: t } = await db.from('teachers').select('is_admin').eq('auth_user_id', session.user.id).maybeSingle();
-    if (t?.is_admin) { showSection('adminDashboard'); loadAdminDashboardStats(); showAdminTab('manageTeacher'); }
+    if (t?.is_admin) { showSection('adminDashboard'); loadAdminDashboardStats(); showAdminTab('manageTeacher'); return; }
+  }
+  if (typeof currentStudentToken !== 'undefined' && currentStudentToken) {
+    try {
+      const { data: st } = await db.rpc('student_get_status', { p_student_token: currentStudentToken });
+      if (st?.ok && st.password_state === 'ok' && st.student) {
+        currentStudent = st.student;
+      } else if (st && st.ok === false || (st?.ok && st.password_state !== 'ok')) {
+        currentStudentToken = null;
+        try { localStorage.removeItem('amc_student_token'); } catch (e) {}
+      }
+    } catch (e) { console.warn('Student session check skipped (offline?):', e); }
   }
 })();
 

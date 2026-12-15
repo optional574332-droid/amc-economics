@@ -43,9 +43,9 @@ async function getPositionOnce(timeoutMs, maxAgeMs) {
 }
 
 async function markAttendanceGeo(pin, studentId, devId, geo) {
-  const args = { p_pin: pin, p_student_id: studentId, p_device_id: devId, p_lat: geo ? geo.lat : null, p_lng: geo ? geo.lng : null, p_accuracy: geo ? geo.acc : null };
-  // Never downgrade to legacy RPCs: they do not enforce GPS validation.
-  return db.rpc('student_mark_attendance_v4', args);
+  const tok = (typeof currentStudentToken !== 'undefined' && currentStudentToken) ? currentStudentToken : null;
+  const args = { p_pin: pin, p_student_id: studentId, p_device_id: devId, p_lat: geo ? geo.lat : null, p_lng: geo ? geo.lng : null, p_accuracy: geo ? geo.acc : null, p_student_token: tok };
+  return db.rpc('student_mark_attendance_v5', args);
 }
 
 // ---------------- Admin: Geo ট্যাব ----------------

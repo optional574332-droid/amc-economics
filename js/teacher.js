@@ -203,7 +203,7 @@ async function showTeacherTab(tab) {
             </div>
           </div>
         </div>
-        <div id="trackingResultArea">
+        <div class="mb-3"><button onclick="loadTeacherProxySummary()" class="bg-rose-600 text-white px-4 py-2.5 rounded-xl font-bold btn-pop text-sm">🆔 ID-wise Proxy Summary</button></div><div id="trackingResultArea">
           <div class="bg-blue-50 dark:bg-blue-900/30 p-4 rounded-xl text-center">
             <p class="text-sm text-blue-700 dark:text-blue-300">💡 Search by Device ID or Roll</p>
             <p class="text-xs text-blue-600 dark:text-blue-400 mt-2">💡 Partial Device ID works too</p>
@@ -1163,4 +1163,33 @@ async function exportTrackingPDF() {
     lines: [data.title],
     head: [['Date', 'Time', 'Student', 'Roll', 'Course', 'Device', 'Status']],
     body: data.records.map(r => { const dt = r.marked_at ? new Date(r.marked_at) : null; return [dt ? dt.toLocaleDateString('en-GB') : '-', dt ? dt.toLocaleTimeString('en-GB') : '-', r.students?.name || '-', r.students?.class_roll || '-', r.attendance_sessions?.course_code || '-', shortDevice(r.device_id), r.status]; }) });
+}
+
+async function loadTeacherProxySummary() {
+  const area = document.getElementById('trackingResultArea');
+  if (!area) return;
+  const dateFilter = getTrackingDateFilter();
+  if (!dateFilter) return;
+  showGlobalLoader();
+  try {
+    const { data, error } = await db.rpc('t_teacher_proxy_summary', {
+      p_token: currentTeacher.token,
+      p_from: dateFilter.from || null,
+      p_to: dateFilter.to || null
+    });
+    if (error || !data?.ok) return toastError(data?.message || error?.message || 'Proxy summary failed');
+    const students = data.by_student || [];
+    const devices = data.by_device || [];
+    const th = 'p-2 border dark:border-gray-600 dark:text-white';
+    const td = 'p-2 border dark:border-gray-600 text-center num-display';
+    const studentRows = students.map(r => `<tr class="dark:text-white ${r.proxy_count > 0 ? 'bg-amber-50 dark:bg-amber-900/20' : ''}"><td class="${td}">${escapeHtml(r.submitter_roll)}</td><td class="p-2 border dark:border-gray-600">${escapeHtml(r.submitter_name)}</td><td class="${td}">${r.total_submitted}</td><td class="${td}">${r.self_count}</td><td class="${td} font-bold ${r.proxy_count > 0 ? 'text-red-600' : ''}">${r.proxy_count}</td><td class="${td}">${r.unique_students}</td><td class="${td}">${r.unique_devices}</td></tr>`).join('');
+    const deviceRows = devices.map(r => `<tr class="dark:text-white"><td class="p-2 border dark:border-gray-600"><span class="device-badge">${escapeHtml(shortDevice(r.device_id))}</span> <button onclick="document.getElementById('trackDeviceInput').value='${attrEsc(r.device_id)}'; searchByDeviceId();" class="text-xs text-indigo-600 underline ml-1">track</button></td><td class="${td}">${r.max_students_in_one_class}</td><td class="${td}">${r.shared_classes}</td><td class="${td}">${r.total_marks}</td></tr>`).join('');
+    area.innerHTML = `<div class="bg-white dark:bg-gray-700 border-2 border-red-200 dark:border-red-700 rounded-xl p-4 space-y-4">
+      <h4 class="font-bold text-red-700 dark:text-red-300">🆔 ID-wise Attendance Submission Summary</h4>
+      <p class="text-xs text-gray-500 dark:text-gray-400">Only attendance submitted after student login is counted here. "For others" means the student submitted attendance for a different student.</p>
+      ${students.length ? `<div class="overflow-x-auto max-h-[420px] overflow-y-auto"><table class="min-w-full text-xs border dark:border-gray-600"><thead class="bg-gray-100 dark:bg-gray-700 sticky top-0"><tr><th class="${th}">Roll</th><th class="${th} text-left">Student ID (submitter)</th><th class="${th}">Total</th><th class="${th}">Own</th><th class="${th}">For others</th><th class="${th}">Students</th><th class="${th}">Devices</th></tr></thead><tbody>${studentRows}</tbody></table></div>` : '<p class="text-sm text-gray-400 text-center py-3">No ID-based submissions in this period yet</p>'}
+      <h4 class="font-bold text-orange-700 dark:text-orange-300">📱 Devices used for several students in the same class</h4>
+      ${devices.length ? `<div class="overflow-x-auto max-h-[320px] overflow-y-auto"><table class="min-w-full text-xs border dark:border-gray-600"><thead class="bg-gray-100 dark:bg-gray-700 sticky top-0"><tr><th class="${th} text-left">Device</th><th class="${th}">Max students in one class</th><th class="${th}">Classes</th><th class="${th}">Total marks</th></tr></thead><tbody>${deviceRows}</tbody></table></div>` : '<p class="text-sm text-gray-400 text-center py-3">No shared-device pattern found</p>'}
+    </div>`;
+  } finally { hideGlobalLoader(); }
 }

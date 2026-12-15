@@ -3,22 +3,41 @@
 // STUDENT PANEL
 // ============================================================
 let currentStudentToken = null;
+try { currentStudentToken = localStorage.getItem('amc_student_token') || null; } catch (e) {}
 
 async function studentLogin() {
   const session = document.getElementById('studentSession').value.trim();
   const roll = document.getElementById('studentRoll').value.trim();
   const regVerify = document.getElementById('studentRegVerify').value.trim();
+  const password = document.getElementById('studentPassword')?.value || '';
   const errEl = document.getElementById('studentErr');
   errEl.textContent = '';
   setLoginButtonLoading('studentLoginBtn', true);
   showGlobalLoader();
 
   try {
-    const { data, error } = await db.rpc('student_login_secure', {
+    let { data, error } = await db.rpc('student_login_v2', {
       p_session: session,
       p_roll: roll,
-      p_registration: regVerify
+      p_registration: regVerify,
+      p_password: password,
+      p_device_id: deviceId || null
     });
+
+    if (!error && data?.setup_required) {
+      // প্রথমবার: ছাত্র নিজের পাসওয়ার্ড তৈরি করবে
+      hideGlobalLoader();
+      const newPwd = await promptNewStudentPassword('🔑 Create Your Password', 'This is your first login. Create a personal password (minimum 6 characters). Do not share it with anyone.', true);
+      if (!newPwd) { errEl.textContent = 'A password is required to continue.'; return; }
+      showGlobalLoader();
+      ({ data, error } = await db.rpc('student_set_initial_password', {
+        p_session: session,
+        p_roll: roll,
+        p_registration: regVerify,
+        p_new_password: newPwd,
+        p_device_id: deviceId || null
+      }));
+    }
 
     if (error || !data?.ok || !data?.token || !data?.student) {
       errEl.textContent = data?.message || 'Student login failed. Check your details.';
@@ -27,6 +46,19 @@ async function studentLogin() {
 
     currentStudentToken = data.token;
     currentStudent = data.student;
+    try { localStorage.setItem('amc_student_token', data.token); } catch (e) {}
+
+    if (data.must_change_password) {
+      // অ্যাডমিন রিসেটের পর: অস্থায়ী পাসওয়ার্ড বদলাতে হবে
+      hideGlobalLoader();
+      const changed = await forceChangeStudentPassword(password);
+      if (!changed) {
+        studentSessionReset('');
+        return;
+      }
+      showGlobalLoader();
+    }
+
     showSection('studentDashboard');
     const dashboardLoaded = await loadStudentData();
     if (dashboardLoaded) toastSuccess(`Welcome, ${data.student.name}`);
@@ -37,6 +69,15 @@ async function studentLogin() {
     hideGlobalLoader();
     setLoginButtonLoading('studentLoginBtn', false);
   }
+}
+
+function studentSessionReset(message) {
+  currentStudentToken = null;
+  currentStudent = null;
+  try { localStorage.removeItem('amc_student_token'); } catch (e) {}
+  showSection('studentLogin');
+  const errEl = document.getElementById('studentErr');
+  if (errEl) errEl.textContent = message || '';
 }
 
 async function loadStudentData() {
@@ -54,6 +95,7 @@ async function loadStudentData() {
     if (dashboardError || !dashboard?.ok || !dashboard?.student) {
       currentStudentToken = null;
       currentStudent = null;
+      try { localStorage.removeItem('amc_student_token'); } catch (e) {}
       const err = dashboard?.message || 'Student session expired. Please log in again.';
       showSection('studentLogin');
       const errEl = document.getElementById('studentErr');
@@ -63,6 +105,12 @@ async function loadStudentData() {
 
     const student = dashboard.student;
     currentStudent = student;
+    const { data: st } = await db.rpc('student_get_status', { p_student_token: token });
+    if (st?.ok && st.password_state && st.password_state !== 'ok') {
+      studentSessionReset('Please log in again to set your personal password.');
+      return false;
+    }
+    const rankInfo = (st && st.ok) ? st : {};
     const records = Array.isArray(dashboard.attendance_records) ? dashboard.attendance_records : [];
     const total = Number(dashboard.total_classes) || 0;
     const att = Number(dashboard.attended_classes) || 0;
@@ -94,10 +142,21 @@ async function loadStudentData() {
         <p class="text-gray-500 dark:text-gray-400 text-sm">${escapeHtml(student.name)}</p>
         <p class="text-xs text-gray-400 dark:text-gray-500">${escapeHtml(student.session)} · ${escapeHtml(yearLabel(student.year))} · Roll <span class="num-display">${escapeHtml(student.class_roll)}</span></p>
       </div>
-      <div class="bg-${pC}-50 dark:bg-${pC}-900/30 rounded-2xl p-6 mb-6 text-center shadow-sm">
-        <p class="text-5xl font-bold text-${pC}-600 dark:text-${pC}-300 num-display mb-1">${pct}%</p>
-        <p class="text-gray-600 dark:text-gray-400 font-bold">Attendance Rate</p>
-        <p class="text-xs text-gray-500 dark:text-gray-500 mt-2"><span class="num-display">${att}</span> / <span class="num-display">${total}</span> classes</p>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
+        <div class="bg-${pC}-50 dark:bg-${pC}-900/30 rounded-2xl p-6 text-center shadow-sm">
+          <p class="text-5xl font-bold text-${pC}-600 dark:text-${pC}-300 num-display mb-1">${pct}%</p>
+          <p class="text-gray-600 dark:text-gray-400 font-bold">Attendance Rate</p>
+          <p class="text-xs text-gray-500 dark:text-gray-500 mt-2"><span class="num-display">${att}</span> / <span class="num-display">${total}</span> classes</p>
+        </div>
+        <div class="bg-indigo-50 dark:bg-indigo-900/30 rounded-2xl p-6 text-center shadow-sm flex flex-col justify-center">
+          <p class="text-4xl font-bold text-indigo-600 dark:text-indigo-300 num-display mb-1">${rankInfo.rank ? `#${rankInfo.rank}` : '—'}</p>
+          <p class="text-gray-600 dark:text-gray-400 font-bold">Class Rank</p>
+          <p class="text-xs text-gray-500 dark:text-gray-500 mt-2">${rankInfo.rank ? `Out of <span class="num-display">${rankInfo.total_students || 0}</span> active students` : 'Shown after at least 3 classes'}</p>
+        </div>
+      </div>
+      <div class="flex flex-wrap gap-2 justify-center mb-6">
+        <button onclick="openChangeStudentPassword()" class="bg-indigo-600 text-white px-4 py-2 rounded-xl text-xs font-bold btn-pop">🔑 Change Password</button>
+        <button onclick="studentLogoutAllDevices()" class="bg-gray-700 text-white px-4 py-2 rounded-xl text-xs font-bold btn-pop">🚪 Logout All Devices</button>
       </div>
       <div id="studentExamBox" class="mb-2"></div>
       <div class="flex justify-between items-center flex-wrap gap-2 mb-3">
@@ -128,4 +187,88 @@ async function loadStudentData() {
     if (target) target.innerHTML = '<p class="text-red-600 text-center py-6">Could not load student dashboard. Please try again.</p>';
     return false;
   }
+}
+
+async function promptNewStudentPassword(title, intro, allowCancel) {
+  const res = await Swal.fire({
+    title,
+    html: `<p class="text-sm text-gray-600 mb-3">${escapeHtml(intro)}</p>
+      <input id="swNewPwd1" type="password" autocomplete="new-password" class="swal2-input" placeholder="New password (min 6 chars)">
+      <input id="swNewPwd2" type="password" autocomplete="new-password" class="swal2-input" placeholder="Confirm new password">`,
+    allowOutsideClick: false,
+    allowEscapeKey: false,
+    showCancelButton: !!allowCancel,
+    confirmButtonText: 'Save Password',
+    preConfirm: () => {
+      const p1 = document.getElementById('swNewPwd1').value;
+      const p2 = document.getElementById('swNewPwd2').value;
+      if (!p1 || p1.length < 6) { Swal.showValidationMessage('Password must be at least 6 characters'); return false; }
+      if (p1 === '123456') { Swal.showValidationMessage('Choose a password that is not easy to guess'); return false; }
+      if (p1 !== p2) { Swal.showValidationMessage('Passwords do not match'); return false; }
+      return p1;
+    }
+  });
+  if (!res.isConfirmed || !res.value) return null;
+  return res.value;
+}
+
+async function forceChangeStudentPassword(tempPassword) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const newPwd = await promptNewStudentPassword('🔑 Set a New Password', 'Your password was reset by the admin. Create a new personal password to continue.', false);
+    if (!newPwd) return false;
+    showGlobalLoader();
+    try {
+      const { data, error } = await db.rpc('student_change_password', {
+        p_student_token: currentStudentToken,
+        p_old_password: tempPassword,
+        p_new_password: newPwd
+      });
+      if (!error && data?.ok) { toastSuccess('Password saved'); return true; }
+      toastError(data?.message || error?.message || 'Could not save password');
+      if (data?.message && /session expired|too many/i.test(data.message)) return false;
+    } finally { hideGlobalLoader(); }
+  }
+  return false;
+}
+
+async function openChangeStudentPassword() {
+  const res = await Swal.fire({
+    title: '🔑 Change Password',
+    html: `<input id="swCurPwd" type="password" class="swal2-input" placeholder="Current password">
+      <input id="swChgPwd1" type="password" class="swal2-input" placeholder="New password (min 6 chars)">
+      <input id="swChgPwd2" type="password" class="swal2-input" placeholder="Confirm new password">`,
+    showCancelButton: true,
+    confirmButtonText: 'Update',
+    preConfirm: () => {
+      const cur = document.getElementById('swCurPwd').value;
+      const p1 = document.getElementById('swChgPwd1').value;
+      const p2 = document.getElementById('swChgPwd2').value;
+      if (!cur) { Swal.showValidationMessage('Enter current password'); return false; }
+      if (!p1 || p1.trim().length < 6) { Swal.showValidationMessage('New password must be at least 6 characters'); return false; }
+      if (p1 !== p2) { Swal.showValidationMessage('New passwords do not match'); return false; }
+      return { cur, p1 };
+    }
+  });
+  if (!res.isConfirmed || !res.value) return;
+  showGlobalLoader();
+  try {
+    const { data, error } = await db.rpc('student_change_password', {
+      p_student_token: currentStudentToken,
+      p_old_password: res.value.cur,
+      p_new_password: res.value.p1
+    });
+    if (error || !data?.ok) return toastError(data?.message || error?.message || 'Password update failed');
+    toastSuccess('Password updated');
+  } finally { hideGlobalLoader(); }
+}
+
+async function studentLogoutAllDevices() {
+  const ok = await confirmAction('Logout all devices?', 'This will sign you out from all browsers and phones.', 'Logout All', '#dc2626');
+  if (!ok) return;
+  showGlobalLoader();
+  try {
+    await db.rpc('student_logout_all_devices', { p_student_token: currentStudentToken });
+  } catch (e) {}
+  finally { hideGlobalLoader(); }
+  await logout();
 }

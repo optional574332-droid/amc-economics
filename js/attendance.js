@@ -143,6 +143,12 @@ async function submitPin() {
 }
 
 async function submitPinRequest() {
+  if (typeof currentStudentToken === 'undefined' || !currentStudentToken) {
+    showPinError('Please log in with your Student ID first to mark attendance.');
+    toastWarning('Student login required before marking attendance');
+    setTimeout(() => showSection('studentLogin'), 900);
+    return;
+  }
   const pin = getPinFromBoxes();
   if (pin.length !== 4) {
     showPinError('Please enter all 4 digits');
@@ -530,6 +536,13 @@ async function confirmAndSubmit() {
     const { data, error } = await markAttendanceGeo(currentPinSession.pin, student.id, deviceId, geo);
     if (error) {
       document.getElementById('modalContent').innerHTML = `<div class="text-center"><div class="text-6xl mb-3">❌</div><p class="text-red-500 font-bold">Network error</p><button onclick="showAttendanceForm()" class="w-full mt-4 bg-gray-800 text-white py-3 rounded-xl font-bold">Back</button></div>`;
+      return;
+    }
+    if (data?.auth_required) {
+      currentStudentToken = null;
+      try { localStorage.removeItem('amc_student_token'); } catch (e) {}
+      showModal('🔒', 'Login required', data.message || 'Please log in with your Student ID first.', 'amber');
+      setTimeout(() => { closeModal(); showSection('studentLogin'); }, 1800);
       return;
     }
     if (!data.ok) {

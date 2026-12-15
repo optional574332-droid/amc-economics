@@ -58,6 +58,7 @@ async function logout() {
     catch (e) { console.warn('Student token revocation deferred to expiry:', e); }
   }
   if (typeof currentStudentToken !== 'undefined') currentStudentToken = null;
+  try { localStorage.removeItem('amc_student_token'); } catch (e) {}
   await db.auth.signOut();
   currentTeacher = null; currentStudent = null;
   currentRoutineData = null; currentRoutineContext = null;
